@@ -10,8 +10,12 @@ drop _merge
 
 gen capital_income = rev_valeurs_mobilieres_bruts + rev_fonciers_bruts + rev_financier_prelev_lib_imputes
 gen rvcm = rev_valeurs_mobilieres_bruts
+
 egen foyer_income = rowtotal(rev_etranger rev_financier_prelev_lib_imputes rev_fonciers_bruts rev_valeurs_mobilieres_bruts salaires chomage retraites pens_invalidite pens_alim_recue RAG RIC RNC) 
-gen total_income = foyer_income - pens_alim_versee
+egen benefits = rowtotal(prest_logement gj PPA prest_fam_petite_enfance prest_fam_autres prest_precarite_RSA prest_precarite_hand prest_precarite_vieil)
+gen total_income_without_benefits = foyer_income - pens_alim_versee
+gen total_income = total_income_without_benefits + benefits
+* I included the benefits here for total_income, and I checked both results : share is 4.7% w/o benefits, 4.5% with 
 
 * --- one row per foyer ---
 duplicates drop ident19, force
