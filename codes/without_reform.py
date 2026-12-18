@@ -220,16 +220,19 @@ def simulate_without_reform(erfs_year = None, end_year = None):
                 
     total_taxes_before_reform = simulation.calculate('impot_revenu_restant_a_payer', beginning_reform)
     total_taxes_after_reform = simulation.calculate('impot_revenu_restant_a_payer', end_reform)
-    average_tax_rate_before_reform = simulation.calculate('taux_moyen_imposition', beginning_reform)
+    
     marginal_tax_rate_before_reform = simulation.calculate('ir_taux_marginal', beginning_reform)
-    average_tax_rate_after_reform = simulation.calculate('taux_moyen_imposition', end_reform)
     marginal_tax_rate_after_reform = simulation.calculate('ir_taux_marginal', end_reform)
+
+    #average_tax_rate_before_reform = simulation.calculate('taux_moyen_imposition', beginning_reform)
+    #average_tax_rate_after_reform = simulation.calculate('taux_moyen_imposition', end_reform)
+    # we don't use this average rate anymore since it divides the tax by the "net" income and then we multiply by the brut when doing t*y so inconsistency
+    
 
     print("taxes before reform (foyer fiscal level)", total_taxes_before_reform)
     print("taxes after reform (foyer fiscal level)", total_taxes_after_reform)
-    print("avg tax rates before reform (foyer fiscal level)", average_tax_rate_before_reform)
+    
     print("MTR before reform (foyer fiscal level)", marginal_tax_rate_before_reform)
-    print("avg tax rates after reform (foyer fiscal level)", average_tax_rate_after_reform)
     print("MTR after reform (foyer fiscal level)", marginal_tax_rate_after_reform)
 
     # to deal with married couples we perform equal split of taxes, however we cannot split the rates 
@@ -245,12 +248,15 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_foyerfiscaux = pandas.DataFrame()
     data_foyerfiscaux['idfoy'] = numpy.arange(len(tax_difference))
     data_foyerfiscaux['tax_difference'] = tax_difference
-    data_foyerfiscaux['average_tax_rate_before_reform'] = average_tax_rate_before_reform
+    data_foyerfiscaux['total_taxes_before_reform'] = -total_taxes_before_reform
+    data_foyerfiscaux['total_taxes_after_reform'] = -total_taxes_after_reform
+    #data_foyerfiscaux['average_tax_rate_before_reform'] = average_tax_rate_before_reform
     data_foyerfiscaux['marginal_tax_rate_before_reform'] = marginal_tax_rate_before_reform
-    data_foyerfiscaux['average_tax_rate_after_reform'] = average_tax_rate_after_reform
+    #data_foyerfiscaux['average_tax_rate_after_reform'] = average_tax_rate_after_reform
     data_foyerfiscaux['marginal_tax_rate_after_reform'] = marginal_tax_rate_after_reform
 
     # question : also compute from the simulation rni (revenu net imposable) since average_tax_rate = tax_liability/rni ? (answer : i don't think so since rni defined at the foyer fiscal level see https://github.com/openfisca/openfisca-france/blob/master/openfisca_france/model/prelevements_obligatoires/impot_revenu/ir.py line 1273)
+    # we finally answer this question by removing the need for this average_tax_rate and building a new average_tax_rate manually
 
     # we add this foyer fiscal information to the individual level : 
     # need to discard children otherwise children considered as paying the taxes of their foyer fiscal
@@ -265,6 +271,10 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people['total_earning_inflated'] = data_people['total_earning']*(1+inflation_coeff)
     data_people['earnings_rank'] = data_people['total_earning'].rank().astype(int)
 
+    data_people['average_tax_rate_before_reform'] = data_people['total_taxes_before_reform']/data_people['total_earning']
+    data_people['average_tax_rate_after_reform'] = data_people['total_taxes_after_reform']/data_people['total_earning_inflated']
+    print("avg tax rates before reform (foyer fiscal level)", data_people['average_tax_rate_before_reform'])
+    print("avg tax rates after reform (foyer fiscal level)", data_people['average_tax_rate_after_reform'])
 
     list_ETI = [0., 0.25, 1., 1.25]
     # formulas of the paper appendix C 
