@@ -17,14 +17,15 @@ gen total_income = foyer_income - pens_alim_versee
 duplicates drop ident19, force
 
 * --- weighted median window (p45-p55) ---
-_pctile total_income [iw=wprm], p(45 55)
-ereturn list   // or: scalar p45 = r(r1); scalar p55 = r(r2)
-keep if inrange(total_income, r(r1), r(r2))
+_pctile total_income [pw=wprm], p(45 55)
+scalar p45 = r(r1)
+scalar p55 = r(r2)
+keep if inrange(total_income, p45, p55)
 
 * --- capital share around the median ---
 gen capital_share = capital_income / total_income
 gen rvcm_share    = rvcm / total_income
-sum capital_share rvcm_share [iw=wprm], detail
+mean capital_share rvcm_share [pw=wprm]
 
 
 
