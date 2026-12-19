@@ -15,7 +15,7 @@ cd excel
 
 ################################################################################
 # For the first setup, creates folder to store excel files
-for year in {2002..2018}; do
+for year in {2002..2019}; do
     next_year=$((year + 1))
     folder_name="${year}-${next_year}"
 
