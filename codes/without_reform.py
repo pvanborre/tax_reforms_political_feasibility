@@ -216,22 +216,22 @@ def simulate_without_reform(erfs_year = None, end_year = None):
                 simulation.set_input(ma_variable, beginning_reform, numpy.array(data_households[ma_variable]))
                 simulation.set_input(ma_variable, end_reform, numpy.array(data_households[ma_variable]))
     
-
-                
+            
     total_taxes_before_reform = simulation.calculate('impot_revenu_restant_a_payer', beginning_reform)
     total_taxes_after_reform = simulation.calculate('impot_revenu_restant_a_payer', end_reform)
-    
     marginal_tax_rate_before_reform = simulation.calculate('ir_taux_marginal', beginning_reform)
     marginal_tax_rate_after_reform = simulation.calculate('ir_taux_marginal', end_reform)
+    rni_before = simulation.calculate('rni', beginning_reform)
+    rni_after = simulation.calculate('rni', end_reform)
+    rbg_before = simulation.calculate('rbg', beginning_reform)
+    rbg_after = simulation.calculate('rbg', end_reform)
 
-    #average_tax_rate_before_reform = simulation.calculate('taux_moyen_imposition', beginning_reform)
-    #average_tax_rate_after_reform = simulation.calculate('taux_moyen_imposition', end_reform)
+    average_tax_rate_before_reform_simulation = simulation.calculate('taux_moyen_imposition', beginning_reform)
+    average_tax_rate_after_reform_simulation = simulation.calculate('taux_moyen_imposition', end_reform)
     # we don't use this average rate anymore since it divides the tax by the "net" income and then we multiply by the brut when doing t*y so inconsistency
     
-
     print("taxes before reform (foyer fiscal level)", total_taxes_before_reform)
     print("taxes after reform (foyer fiscal level)", total_taxes_after_reform)
-    
     print("MTR before reform (foyer fiscal level)", marginal_tax_rate_before_reform)
     print("MTR after reform (foyer fiscal level)", marginal_tax_rate_after_reform)
 
@@ -271,10 +271,53 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people['total_earning_inflated'] = data_people['total_earning']*(1+inflation_coeff)
     data_people['earnings_rank'] = data_people['total_earning'].rank().astype(int)
 
+    # remark : here I build this average at the individual level, while it should rather be at the foyer fiscal level.
+    # but for single does not change anything. for married couples since both tax and earnings are split equally the ratio is actually the same. so it's equivalent and has no impact
     data_people['average_tax_rate_before_reform'] = data_people['total_taxes_before_reform']/data_people['total_earning']
     data_people['average_tax_rate_after_reform'] = data_people['total_taxes_after_reform']/data_people['total_earning_inflated']
-    print("avg tax rates before reform (foyer fiscal level)", data_people['average_tax_rate_before_reform'])
-    print("avg tax rates after reform (foyer fiscal level)", data_people['average_tax_rate_after_reform'])
+
+    avg_before_by_foyer = (
+        data_people.groupby("idfoy")["average_tax_rate_before_reform"]
+        .mean()
+        .reindex(numpy.arange(len(average_tax_rate_before_reform_simulation)))   # align positionally with the simulation output
+    )
+    avg_after_by_foyer = (
+        data_people.groupby("idfoy")["average_tax_rate_after_reform"]
+        .mean()
+        .reindex(numpy.arange(len(average_tax_rate_after_reform_simulation)))
+    )
+
+    pandas.options.display.max_rows = 30  # so you actually see all entries
+
+    comparison_before = pandas.DataFrame({
+        "idfoy": numpy.arange(len(average_tax_rate_before_reform_simulation)),
+        "computed": avg_before_by_foyer.values,
+        "simulation": average_tax_rate_before_reform_simulation,
+        "rni" : rni_before,
+        "rbg" : rbg_before,
+        "y" : data_people.groupby("idfoy")["total_earning"].sum().reindex(numpy.arange(len(average_tax_rate_before_reform_simulation))),
+        #"traitements_salaires_pensions_rentes" : simulation.calculate('traitements_salaires_pensions_rentes', beginning_reform),
+        #"salaires_computed" : data_people[['salaire_de_base','primes_fonction_publique','traitement_indiciaire_brut']].sum().reindex(numpy.arange(len(average_tax_rate_before_reform_simulation))).values
+    })
+
+    comparison_after = pandas.DataFrame({
+        "idfoy": numpy.arange(len(average_tax_rate_after_reform_simulation)),
+        "computed": avg_after_by_foyer.values,
+        "simulation": average_tax_rate_after_reform_simulation,
+        "rni" : rni_after,
+        "rbg" : rbg_after,
+        "y" : data_people.groupby("idfoy")["total_earning_inflated"].sum().reindex(numpy.arange(len(average_tax_rate_after_reform_simulation))),            
+    })
+
+    print("avg tax rates before reform (computed vs simulation, per foyer fiscal)")
+    print(comparison_before)
+    print("avg tax rates after reform (computed vs simulation, per foyer fiscal)")
+    print(comparison_after)
+
+    # print("avg tax rates before reform", avg_by_household)
+    # print("avg tax rates before reform (simulation computed for comparison)", average_tax_rate_before_reform_simulation)
+    # print("avg tax rates after reform", data_people['average_tax_rate_after_reform'])
+    # print("avg tax rates after reform (simulation computed for comparison)", average_tax_rate_after_reform_simulation)
 
     list_ETI = [0., 0.25, 1., 1.25]
     # formulas of the paper appendix C 
