@@ -310,15 +310,14 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     # print("personnes_a_charge with statut_marital == 1 (should be very low):", len(data_people[(data_people["quifoy"] == "personne_a_charge") & (data_people["statut_marital"] == 1)]))
     # data_people.loc[est_a_charge, ["total_taxes_before_reform", "total_taxes_after_reform", "tax_difference"]] = 0
 
+
+
     # in our data we do not have capital revenue (rvcm in OpenFisca) 
     # so we just rank people according to their normal income 
     # (otherwise we would have removed capital earning since they are not a regular stream of income)
     data_people['total_earning'] = data_people[earnings_columns].sum(axis=1)
     data_people['total_earning_inflated'] = data_people['total_earning']*(1+inflation_coeff)
     data_people['earnings_rank'] = data_people['total_earning'].rank().astype(int)
-
-
-
 
     foyer_earnings = data_people.groupby("idfoy")["total_earning"].sum()
     foyer_earnings_inflated = data_people.groupby("idfoy")["total_earning_inflated"].sum()
@@ -343,16 +342,30 @@ def simulate_without_reform(erfs_year = None, end_year = None):
         "rate_after": foyer_rate(tax_foyer_after, earnings_after),
     })
 
+
+
     # 2) foyers with no adult member (all children) vanish from data_people after the age filter
     #    -> their foyer earnings become NaN after reindex
     # 3) foyers with zero total earnings -> inf rate
-    print("Checking nan and inf", foyers[numpy.isnan(foyers["rate_before"]) | numpy.isinf(foyers["rate_before"])])
-    
+    bad_foyers = foyers.loc[foyers["rate_before"].isna() | foyers["rate_after"].isna(), "idfoy"]
+    print("foyers with NaN rate (dropped):", bad_foyers.tolist())
+    print(data_people.loc[data_people["idfoy"].isin(bad_foyers), ["idfoy", "quifoy", "age", "total_earning", "total_taxes_before_reform"]])
+    # in 2019 one foyer has total_earning = 0 but tax > 0 (capital income not in total_earning);
+    # dropping it to avoid an infinite rate
+
+    data_people = data_people[~data_people["idfoy"].isin(bad_foyers)]
+
     data_people["average_tax_rate_before_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_before"])
     data_people["average_tax_rate_after_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_after"])
-    
-    print("average tax rate before reform description", data_people["average_tax_rate_before_reform"].describe())
-    print("average tax rate after reform description", data_people["average_tax_rate_after_reform"].describe())   
+
+    assert not data_people["average_tax_rate_before_reform"].isna().any(), "NaN rate_before in data_people"
+    assert not data_people["average_tax_rate_after_reform"].isna().any(), "NaN rate_after in data_people"
+
+
+    print("average tax rate before reform description")
+    print(data_people["average_tax_rate_before_reform"].describe())
+    print("average tax rate after reform description")
+    print(data_people["average_tax_rate_after_reform"].describe())   
 
 
     print("Data people head print")
