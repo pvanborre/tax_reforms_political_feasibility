@@ -268,6 +268,11 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people = pandas.merge(data_people, data_foyerfiscaux, on='idfoy', how = 'left')
     data_people = data_people[data_people["age"] >= 18]
 
+    # tax is a foyer-level liability: only the declarant(s) carry it, dependents carry 0. because on the merge above each person in the foyer has T (where T is the foyer total tax) or T/2 if the status of this person is married
+    est_a_charge = data_people["quifoy"] == "personne_a_charge"
+    print("personnes a charge per foyer:", data_people[data_people["quifoy"] == "personne_a_charge"].groupby("idfoy").size())
+    data_people.loc[est_a_charge, ["total_taxes_before_reform", "total_taxes_after_reform", "tax_difference"]] = 0
+
     # in our data we do not have capital revenue (rvcm in OpenFisca) 
     # so we just rank people according to their normal income 
     # (otherwise we would have removed capital earning since they are not a regular stream of income)
@@ -366,7 +371,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     # for foyers that fill together but are single (marital_status=2), average tax rate = total_taxes 1 person (full total tax of the foyer in the dataframe data_people) /sum total_earnings all people (full total earning of the foyer)
     # for singles only one line in the foyer so we perform the ratio
     # what about foyers with more than 2 people ? rate is correct since you take the tax from the simulation at the foyer level and you divide by the sum of all earnings. 
-    # however pay attention to total_taxes_before_reform column itself (adult children of married foyers show T/2)
+    # however pay attention to total_taxes_before_reform column itself (adult children of married foyers show T/2). I corrected this above with the line est_a_charge
     
     
     
