@@ -268,9 +268,12 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people = pandas.merge(data_people, data_foyerfiscaux, on='idfoy', how = 'left')
     data_people = data_people[data_people["age"] >= 18]
 
-    # tax is a foyer-level liability: only the declarant(s) carry it, dependents carry 0. because on the merge above each person in the foyer has T (where T is the foyer total tax) or T/2 if the status of this person is married
+    # tax is a foyer-level liability: only the declarant(s) carry it, dependents carry 0. 
+    # because on the merge above each person in the foyer has T (where T is the foyer total tax) or T/2 if the status of this person is married (so normally these people_a_charge carry T, except maybe very few exceptions)
     est_a_charge = data_people["quifoy"] == "personne_a_charge"
     print("personnes a charge per foyer:", data_people[data_people["quifoy"] == "personne_a_charge"].groupby("idfoy").size())
+    print("total personnes_a_charge:", (data_people["quifoy"] == "personne_a_charge").sum())
+    print("personnes_a_charge with statut_marital == 1 (should be very low):", len(data_people[(data_people["quifoy"] == "personne_a_charge") & (data_people["statut_marital"] == 1)]))
     data_people.loc[est_a_charge, ["total_taxes_before_reform", "total_taxes_after_reform", "tax_difference"]] = 0
 
     # in our data we do not have capital revenue (rvcm in OpenFisca) 
