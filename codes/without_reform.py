@@ -235,13 +235,18 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     print("MTR before reform (foyer fiscal level)", marginal_tax_rate_before_reform)
     print("MTR after reform (foyer fiscal level)", marginal_tax_rate_after_reform)
 
+    # capture unsplit foyer-level tax BEFORE the equal split below
+    tax_foyer_before = -total_taxes_before_reform.copy()
+    tax_foyer_after  = -total_taxes_after_reform.copy()
+
     # to deal with married couples we perform equal split of taxes, however we cannot split the rates 
     maries_ou_pacses = simulation.calculate('maries_ou_pacses', beginning_reform) # we take marital status before the reform, what if it changes during the reform ?
     total_taxes_before_reform[maries_ou_pacses] /= 2 #equal split between couples also of the tax 
     total_taxes_after_reform[maries_ou_pacses] /= 2
-
+    
     tax_difference = -total_taxes_after_reform + total_taxes_before_reform #impot_revenu_restant_a_payer is negative in the model
-
+    
+    
     # the thing is that tax is computed at the foyer_fiscal level and we are working at the individual level
     # so to individualize we merge info to the individual level (same tax and tax rates for all individuals of a same foyer fiscal, coherent with equal split)
     # we store information at the foyer fiscal level
@@ -263,7 +268,6 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people = pandas.merge(data_people, data_foyerfiscaux, on='idfoy', how = 'left')
     data_people = data_people[data_people["age"] >= 18]
 
-
     # in our data we do not have capital revenue (rvcm in OpenFisca) 
     # so we just rank people according to their normal income 
     # (otherwise we would have removed capital earning since they are not a regular stream of income)
@@ -271,10 +275,40 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people['total_earning_inflated'] = data_people['total_earning']*(1+inflation_coeff)
     data_people['earnings_rank'] = data_people['total_earning'].rank().astype(int)
 
+
+
+    foyer_earnings = data_people.groupby("idfoy")["total_earning"].sum()
+    foyer_earnings_inflated = data_people.groupby("idfoy")["total_earning_inflated"].sum()
+
+    n_foyers = len(total_taxes_before_reform)
+    foyers = pandas.DataFrame({
+        "idfoy": numpy.arange(n_foyers),
+        "rate_before": tax_foyer_before / foyer_earnings.reindex(numpy.arange(n_foyers)).values,
+        "rate_after": tax_foyer_after / foyer_earnings_inflated.reindex(numpy.arange(n_foyers)).values,
+    })
+    data_people["average_tax_rate_before_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_before"])
+    data_people["average_tax_rate_after_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_after"])
+
+
+
+    
+    
+
     # remark : here I build this average at the individual level, while it should rather be at the foyer fiscal level.
     # but for single does not change anything. for married couples since both tax and earnings are split equally the ratio is actually the same. so it's equivalent and has no impact
-    data_people['average_tax_rate_before_reform'] = data_people['total_taxes_before_reform']/data_people['total_earning']
-    data_people['average_tax_rate_after_reform'] = data_people['total_taxes_after_reform']/data_people['total_earning_inflated']
+    # data_people['average_tax_rate_before_reform_old'] = data_people['total_taxes_before_reform']/data_people['total_earning']
+    # data_people['average_tax_rate_after_reform_old'] = data_people['total_taxes_after_reform']/data_people['total_earning_inflated']
+
+    # actually it's better to compute average tax rate at the foyer level to account for foyer that have the same tax by construction but that have different earnings (not married) for each foyer member (ex : idfoy=3 for -y 2019)
+    # but issue in this code since you sum taxes needed for married couples that were split but for unmarried adds more complexity 
+    # so we move these lines before the married tax split
+    # foyer_tax_before = data_people.groupby("idfoy")["total_taxes_before_reform"].transform("sum")
+    # foyer_earnings = data_people.groupby("idfoy")["total_earning"].transform("sum")
+    # foyer_tax_after = data_people.groupby("idfoy")["total_taxes_after_reform"].transform("sum")
+    # foyer_earnings_inflated = data_people.groupby("idfoy")["total_earning_inflated"].transform("sum")
+
+    # data_people["average_tax_rate_before_reform"] = foyer_tax_before / foyer_earnings
+    # data_people["average_tax_rate_after_reform"] = foyer_tax_after / foyer_earnings_inflated
 
     avg_before_by_foyer = (
         data_people.groupby("idfoy")["average_tax_rate_before_reform"]
@@ -317,7 +351,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
 
     print("Data people head")
     cols = ["idfoy", "average_tax_rate_before_reform", "total_taxes_before_reform", "total_earning", "statut_marital", "quifoy", "age", "marginal_tax_rate_before_reform"]
-    print(data_people.loc[data_people["idfoy"] == 3, cols])
+    print(data_people.loc[data_people["idfoy"] <= 5, cols])
     #what we see here is that a foyer with 2 people that are not married have the same tax by construction but not same earnings and computed average tax rate
 
     # print("avg tax rates before reform", avg_by_household)
