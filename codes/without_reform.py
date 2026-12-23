@@ -277,22 +277,29 @@ def simulate_without_reform(erfs_year = None, end_year = None):
 
 
 
+
     foyer_earnings = data_people.groupby("idfoy")["total_earning"].sum()
     foyer_earnings_inflated = data_people.groupby("idfoy")["total_earning_inflated"].sum()
 
     n_foyers = len(total_taxes_before_reform)
+
+    # 1) idfoy must be positional 0..n-1 for the map/reindex to align
+    assert data_people["idfoy"].isin(numpy.arange(n_foyers)).all()
+
     foyers = pandas.DataFrame({
         "idfoy": numpy.arange(n_foyers),
         "rate_before": tax_foyer_before / foyer_earnings.reindex(numpy.arange(n_foyers)).values,
         "rate_after": tax_foyer_after / foyer_earnings_inflated.reindex(numpy.arange(n_foyers)).values,
     })
+
+    # 2) foyers with no adult member (all children) vanish from data_people after the age filter
+    #    -> their foyer earnings become NaN after reindex
+    # 3) foyers with zero total earnings -> inf rate
+    print("Checking nan and inf", foyers[numpy.isnan(foyers["rate_before"]) | numpy.isinf(foyers["rate_before"])])
+    
     data_people["average_tax_rate_before_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_before"])
     data_people["average_tax_rate_after_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_after"])
 
-
-
-    
-    
 
     # remark : here I build this average at the individual level, while it should rather be at the foyer fiscal level.
     # but for single does not change anything. for married couples since both tax and earnings are split equally the ratio is actually the same. so it's equivalent and has no impact
@@ -349,10 +356,21 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     print("avg tax rates after reform (computed vs simulation, per foyer fiscal)")
     print(comparison_after)
 
-    print("Data people head")
+    print("Data people print")
     cols = ["idfoy", "average_tax_rate_before_reform", "total_taxes_before_reform", "total_earning", "statut_marital", "quifoy", "age", "marginal_tax_rate_before_reform"]
-    print(data_people.loc[data_people["idfoy"] <= 5, cols])
+    mask = (data_people["idfoy"] <= 15) & (data_people["total_taxes_before_reform"] > 0)
+    print(data_people.loc[mask, cols])
     #what we see here is that a foyer with 2 people that are not married have the same tax by construction but not same earnings and computed average tax rate
+    # in conclusion here is the formula. 
+    # for married couples (marital_status=1), average tax rate = total_taxes 1 person/total_earnings 1 person = (equal split)  sum total_taxes 2 people (full total tax of the foyer) / sum total_earnings 2 people (full total earning of the foyer)
+    # for foyers that fill together but are single (marital_status=2), average tax rate = total_taxes 1 person (full total tax of the foyer in the dataframe data_people) /sum total_earnings all people (full total earning of the foyer)
+    # for singles only one line in the foyer so we perform the ratio
+    # what about foyers with more than 2 people ? rate is correct since you take the tax from the simulation at the foyer level and you divide by the sum of all earnings. 
+    # however pay attention to total_taxes_before_reform column itself (adult children of married foyers show T/2)
+    
+    
+    
+    # TODO handle case idfoy=10 in 2019 not same marital status across people
 
     # print("avg tax rates before reform", avg_by_household)
     # print("avg tax rates before reform (simulation computed for comparison)", average_tax_rate_before_reform_simulation)
