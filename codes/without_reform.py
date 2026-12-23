@@ -292,15 +292,24 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     foyer_earnings = data_people.groupby("idfoy")["total_earning"].sum()
     foyer_earnings_inflated = data_people.groupby("idfoy")["total_earning_inflated"].sum()
 
+    def foyer_rate(tax, earnings):
+        # if tax is 0 returns 0 (even if earnings is 0)
+        # if tax > 0 and earnings > 0 returns tax/earnings
+        # if tax > 0 and earnings = 0 (should happen rarely, TBC) returns NaN
+        tax = pandas.Series(tax, index=earnings.index)
+        return (tax / earnings.where(earnings > 0)).where(tax != 0, 0.0)
+    
     n_foyers = len(total_taxes_before_reform)
+    earnings_before = foyer_earnings.reindex(numpy.arange(n_foyers))
+    earnings_after = foyer_earnings_inflated.reindex(numpy.arange(n_foyers))
 
     # 1) idfoy must be positional 0..n-1 for the map/reindex to align
     assert data_people["idfoy"].isin(numpy.arange(n_foyers)).all()
 
     foyers = pandas.DataFrame({
         "idfoy": numpy.arange(n_foyers),
-        "rate_before": tax_foyer_before / foyer_earnings.reindex(numpy.arange(n_foyers)).values,
-        "rate_after": tax_foyer_after / foyer_earnings_inflated.reindex(numpy.arange(n_foyers)).values,
+        "rate_before": foyer_rate(tax_foyer_before, earnings_before),
+        "rate_after": foyer_rate(tax_foyer_after, earnings_after),
     })
 
     # 2) foyers with no adult member (all children) vanish from data_people after the age filter
