@@ -287,7 +287,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
         .reindex(numpy.arange(len(average_tax_rate_after_reform_simulation)))
     )
 
-    pandas.options.display.max_rows = 30  # so you actually see all entries
+    pandas.options.display.max_rows = 30  
 
     comparison_before = pandas.DataFrame({
         "idfoy": numpy.arange(len(average_tax_rate_before_reform_simulation)),
@@ -296,6 +296,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
         "rni" : rni_before,
         "rbg" : rbg_before,
         "y" : data_people.groupby("idfoy")["total_earning"].sum().reindex(numpy.arange(len(average_tax_rate_before_reform_simulation))),
+        "irpp" : -total_taxes_before_reform,
         #"traitements_salaires_pensions_rentes" : simulation.calculate('traitements_salaires_pensions_rentes', beginning_reform),
         #"salaires_computed" : data_people[['salaire_de_base','primes_fonction_publique','traitement_indiciaire_brut']].sum().reindex(numpy.arange(len(average_tax_rate_before_reform_simulation))).values
     })
@@ -313,6 +314,11 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     print(comparison_before)
     print("avg tax rates after reform (computed vs simulation, per foyer fiscal)")
     print(comparison_after)
+
+    print("Data people head")
+    cols = ["idfoy", "average_tax_rate_before_reform", "total_taxes_before_reform", "total_earning", "statut_marital", "quifoy", "age", "marginal_tax_rate_before_reform"]
+    print(data_people.loc[data_people["idfoy"] == 3, cols])
+    #what we see here is that a foyer with 2 people that are not married have the same tax by construction but not same earnings and computed average tax rate
 
     # print("avg tax rates before reform", avg_by_household)
     # print("avg tax rates before reform (simulation computed for comparison)", average_tax_rate_before_reform_simulation)
