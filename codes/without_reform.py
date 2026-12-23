@@ -9,6 +9,7 @@ from openfisca_core import periods
 from openfisca_france import FranceTaxBenefitSystem
 
 pandas.options.display.max_columns = None
+pandas.options.display.max_rows = 30  
 
 
 # First, we update the value of some parameters (which were null, and some formulas required their values, so we set them to 0).
@@ -119,6 +120,43 @@ def deal_with_married_couples(data_people, earnings_variables):
 
     return final_df
 
+def handle_marital_status_data_inconsistency(data_people):
+    """
+    Fix marital-status inconsistencies. Must be called BEFORE initialize_simulation,
+    while quifoy is still numeric (0 = declarant_principal, 1 = conjoint, 2 = personne_a_charge).
+
+    Rules:
+    1) declarant and conjoint must agree on being married (statut 1):
+       if one is 1 and the other is not, set the other to 1.
+    2) any foyer left with exactly one married member (single person, or married
+       declarant with only children) -> that member is set to 2 (single for tax),
+       e.g. first year of marriage filed separately.
+    """
+    data_people = data_people.copy()
+    data_people["statut_marital_original"] = data_people["statut_marital"]
+
+    data_people["decl_statut"] = data_people["statut_marital"].where(data_people["quifoy"] == 0)
+    data_people["decl_statut"] = data_people.groupby("idfoy")["decl_statut"].transform("first")
+    data_people["conj_statut"] = data_people["statut_marital"].where(data_people["quifoy"] == 1)
+    data_people["conj_statut"] = data_people.groupby("idfoy")["conj_statut"].transform("first")
+
+    m_conj = (data_people["quifoy"] == 1) & (data_people["decl_statut"] == 1) & (data_people["statut_marital"] != 1)
+    m_decl = (data_people["quifoy"] == 0) & (data_people["conj_statut"] == 1) & (data_people["statut_marital"] != 1)
+    print("rule 1 - conjoint set to 1:", m_conj.sum(), "| declarant set to 1:", m_decl.sum())
+    data_people.loc[m_conj | m_decl, "statut_marital"] = 1
+    data_people = data_people.drop(columns=["decl_statut", "conj_statut"])
+
+    married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
+    alone_foyers = married_per_foyer[married_per_foyer == 1].index
+    mask_alone = data_people["idfoy"].isin(alone_foyers) & (data_people["statut_marital"] == 1)
+    print("rule 2 - married-alone set to 2:", mask_alone.sum())
+    data_people.loc[mask_alone, "statut_marital"] = 2
+
+    married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
+    print("foyers with exactly one married member (must be 0):", (married_per_foyer == 1).sum())
+
+    return data_people
+
 
 
 
@@ -141,6 +179,9 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people_brut = pandas.read_hdf(filename, key = "individu_{}".format(erfs_year))
     data_households_brut =  pandas.read_hdf(filename, key = "menage_{}".format(erfs_year))
     data_people = data_people_brut.merge(data_households_brut, right_index = True, left_on = "idmen", suffixes = ("", "_x"))
+
+    # it's important to make the change before entering the simulation because being married has an influence on how the tax is computed by Openfisca
+    data_people = handle_marital_status_data_inconsistency(data_people)
 
     # remark : the idea in OpenFisca France-data is to say that individuals have the weight of their households (what is done in the left join above)
     # (but we work here at the indiviudal level so no need to construct a foyer fiscal weight)
@@ -197,7 +238,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
         if ma_variable not in ["idfam", "idfoy", "idmen", "noindiv", "quifam", "quifoy", "quimen", "wprm", "prest_precarite_hand",
                             "taux_csg_remplacement", "idmen_original", "idfoy_original", "idfam_original",
                             "idmen_original_x", "idfoy_original_x", "idfam_original_x", "weight_foyerfiscal", "prest_precarite_hand",
-                            "idmen_x", "idfoy_x", "idfam_x"]: #variables that cannot enter in a simulation (id, roles, weights...)
+                            "idmen_x", "idfoy_x", "idfam_x", "statut_marital_original"]: #variables that cannot enter in a simulation (id, roles, weights...)
             
             if ma_variable not in ["loyer", "zone_apl", "statut_occupation_logement", "taxe_habitation", "logement_conventionne"]: # all variables at the individual level
                 simulation.set_input(ma_variable, beginning_reform, numpy.array(data_people[ma_variable]))
@@ -216,46 +257,59 @@ def simulate_without_reform(erfs_year = None, end_year = None):
                 simulation.set_input(ma_variable, beginning_reform, numpy.array(data_households[ma_variable]))
                 simulation.set_input(ma_variable, end_reform, numpy.array(data_households[ma_variable]))
     
-
-                
+            
     total_taxes_before_reform = simulation.calculate('impot_revenu_restant_a_payer', beginning_reform)
     total_taxes_after_reform = simulation.calculate('impot_revenu_restant_a_payer', end_reform)
-    average_tax_rate_before_reform = simulation.calculate('taux_moyen_imposition', beginning_reform)
     marginal_tax_rate_before_reform = simulation.calculate('ir_taux_marginal', beginning_reform)
-    average_tax_rate_after_reform = simulation.calculate('taux_moyen_imposition', end_reform)
     marginal_tax_rate_after_reform = simulation.calculate('ir_taux_marginal', end_reform)
 
     print("taxes before reform (foyer fiscal level)", total_taxes_before_reform)
     print("taxes after reform (foyer fiscal level)", total_taxes_after_reform)
-    print("avg tax rates before reform (foyer fiscal level)", average_tax_rate_before_reform)
     print("MTR before reform (foyer fiscal level)", marginal_tax_rate_before_reform)
-    print("avg tax rates after reform (foyer fiscal level)", average_tax_rate_after_reform)
     print("MTR after reform (foyer fiscal level)", marginal_tax_rate_after_reform)
+
+    # capture unsplit foyer-level tax BEFORE the equal split below
+    tax_foyer_before = -total_taxes_before_reform.copy()
+    tax_foyer_after  = -total_taxes_after_reform.copy()
 
     # to deal with married couples we perform equal split of taxes, however we cannot split the rates 
     maries_ou_pacses = simulation.calculate('maries_ou_pacses', beginning_reform) # we take marital status before the reform, what if it changes during the reform ?
     total_taxes_before_reform[maries_ou_pacses] /= 2 #equal split between couples also of the tax 
     total_taxes_after_reform[maries_ou_pacses] /= 2
-
+    
     tax_difference = -total_taxes_after_reform + total_taxes_before_reform #impot_revenu_restant_a_payer is negative in the model
-
+    
+    
     # the thing is that tax is computed at the foyer_fiscal level and we are working at the individual level
     # so to individualize we merge info to the individual level (same tax and tax rates for all individuals of a same foyer fiscal, coherent with equal split)
     # we store information at the foyer fiscal level
     data_foyerfiscaux = pandas.DataFrame()
     data_foyerfiscaux['idfoy'] = numpy.arange(len(tax_difference))
     data_foyerfiscaux['tax_difference'] = tax_difference
-    data_foyerfiscaux['average_tax_rate_before_reform'] = average_tax_rate_before_reform
+    data_foyerfiscaux['total_taxes_before_reform'] = -total_taxes_before_reform
+    data_foyerfiscaux['total_taxes_after_reform'] = -total_taxes_after_reform
     data_foyerfiscaux['marginal_tax_rate_before_reform'] = marginal_tax_rate_before_reform
-    data_foyerfiscaux['average_tax_rate_after_reform'] = average_tax_rate_after_reform
     data_foyerfiscaux['marginal_tax_rate_after_reform'] = marginal_tax_rate_after_reform
 
     # question : also compute from the simulation rni (revenu net imposable) since average_tax_rate = tax_liability/rni ? (answer : i don't think so since rni defined at the foyer fiscal level see https://github.com/openfisca/openfisca-france/blob/master/openfisca_france/model/prelevements_obligatoires/impot_revenu/ir.py line 1273)
+    # we finally answer this question by removing the need for this average_tax_rate and building a new average_tax_rate manually
 
     # we add this foyer fiscal information to the individual level : 
     # need to discard children otherwise children considered as paying the taxes of their foyer fiscal
     data_people = pandas.merge(data_people, data_foyerfiscaux, on='idfoy', how = 'left')
     data_people = data_people[data_people["age"] >= 18]
+
+    # tax is a foyer-level liability: only the declarant(s) carry it, dependents carry 0. 
+    # because on the merge above each person in the foyer has T (where T is the foyer total tax) or T/2 if the status of this person is married (so normally these people_a_charge carry T, except maybe very few exceptions)
+    # TODO think about it I'm not sure this is a good idea to add only these lines below, I think we should do something more general to assert that sum tax across foyer of data people = T (now is nT for foyer without married couples, is nT/2 for foyer with a married couple, minus what we just removed below)
+    # and should be done outside this branch on the average tax rate actually
+    # TODO outside this branch (I have a code ready for this, and in this branch I'll comment all this code not to mix topics) the general rule is: attribute T to the declarant principal (T/2 each to declarant + conjoint when maries_ou_pacses), and 0 to personne_a_charge:
+    # est_a_charge = data_people["quifoy"] == "personne_a_charge"
+    # print("personnes a charge per foyer:", data_people[data_people["quifoy"] == "personne_a_charge"].groupby("idfoy").size())
+    # print("total personnes_a_charge:", (data_people["quifoy"] == "personne_a_charge").sum())
+    # print("personnes_a_charge with statut_marital == 1 (should be very low):", len(data_people[(data_people["quifoy"] == "personne_a_charge") & (data_people["statut_marital"] == 1)]))
+    # data_people.loc[est_a_charge, ["total_taxes_before_reform", "total_taxes_after_reform", "tax_difference"]] = 0
+
 
 
     # in our data we do not have capital revenue (rvcm in OpenFisca) 
@@ -264,6 +318,84 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people['total_earning'] = data_people[earnings_columns].sum(axis=1)
     data_people['total_earning_inflated'] = data_people['total_earning']*(1+inflation_coeff)
     data_people['earnings_rank'] = data_people['total_earning'].rank().astype(int)
+
+    foyer_earnings = data_people.groupby("idfoy")["total_earning"].sum()
+    foyer_earnings_inflated = data_people.groupby("idfoy")["total_earning_inflated"].sum()
+
+    def foyer_rate(tax, earnings):
+        # if tax is 0 returns 0 (even if earnings is 0)
+        # if tax > 0 and earnings > 0 returns tax/earnings
+        # if tax > 0 and earnings = 0 (should happen rarely, TBC) returns NaN
+        tax = pandas.Series(tax, index=earnings.index)
+        return (tax / earnings.where(earnings > 0)).where(tax != 0, 0.0)
+    
+    n_foyers = len(total_taxes_before_reform)
+    earnings_before = foyer_earnings.reindex(numpy.arange(n_foyers))
+    earnings_after = foyer_earnings_inflated.reindex(numpy.arange(n_foyers))
+
+    # 1) idfoy must be positional 0..n-1 for the map/reindex to align
+    assert data_people["idfoy"].isin(numpy.arange(n_foyers)).all()
+
+    foyers = pandas.DataFrame({
+        "idfoy": numpy.arange(n_foyers),
+        "rate_before": foyer_rate(tax_foyer_before, earnings_before),
+        "rate_after": foyer_rate(tax_foyer_after, earnings_after),
+    })
+
+
+
+    # 2) foyers with no adult member (all children) vanish from data_people after the age filter
+    #    -> their foyer earnings become NaN after reindex
+    # 3) foyers with zero total earnings -> inf rate
+    bad_foyers = foyers.loc[foyers["rate_before"].isna() | foyers["rate_after"].isna(), "idfoy"]
+    print("foyers with NaN rate (dropped):", bad_foyers.tolist())
+    print(data_people.loc[data_people["idfoy"].isin(bad_foyers), ["idfoy", "quifoy", "age", "total_earning", "total_taxes_before_reform"]])
+    # in 2019 one foyer has total_earning = 0 but tax > 0 (capital income not in total_earning);
+    # dropping it to avoid an infinite rate
+
+    data_people = data_people[~data_people["idfoy"].isin(bad_foyers)]
+
+    data_people["average_tax_rate_before_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_before"])
+    data_people["average_tax_rate_after_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_after"])
+
+    assert not data_people["average_tax_rate_before_reform"].isna().any(), "NaN rate_before in data_people"
+    assert not data_people["average_tax_rate_after_reform"].isna().any(), "NaN rate_after in data_people"
+
+
+    print("average tax rate before reform description")
+    print(data_people["average_tax_rate_before_reform"].describe())
+    print("average tax rate after reform description")
+    print(data_people["average_tax_rate_after_reform"].describe())   
+
+
+    print("Data people head print")
+    print("It is the way to check the average tax rate and do computations manually")
+    cols = ["idfoy", "average_tax_rate_before_reform", "total_taxes_before_reform", "total_earning", "statut_marital", "quifoy", "age", "marginal_tax_rate_before_reform"]
+    mask = (data_people["idfoy"] <= 15) & (data_people["total_taxes_before_reform"] > 0)
+    print(data_people.loc[mask, cols])
+    # what we see here is that a foyer with 2 people that are not married have the same tax by construction but not same earnings and computed average tax rate
+    # in conclusion here is the formula. 
+    # for married couples (marital_status=1), average tax rate = total_taxes 1 person/total_earnings 1 person = (equal split)  sum total_taxes 2 people (full total tax of the foyer) / sum total_earnings 2 people (full total earning of the foyer)
+    # for foyers that fill together but are single (marital_status=2), average tax rate = total_taxes 1 person (full total tax of the foyer in the dataframe data_people) /sum total_earnings all people (full total earning of the foyer)
+    # for singles only one line in the foyer so we perform the ratio
+    # what about foyers with more than 2 people ? rate is correct since you take the tax from the simulation at the foyer level and you divide by the sum of all earnings. 
+    # however pay attention to total_taxes_before_reform column itself (adult children of married foyers show T/2). I will correct this above with the line est_a_charge (not in the branch of the average tax rate)
+    
+
+
+
+    # Checking the data unconsistencies on marital status (normally is handled by the function at the beginning but double checking)
+    married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
+    weird_foyers = married_per_foyer[married_per_foyer == 1].index   # foyers with exactly one married member
+
+    married_alone = data_people[data_people["idfoy"].isin(weird_foyers) & (data_people["statut_marital"] == 1)]
+    partner_not_married = data_people[data_people["idfoy"].isin(weird_foyers) & (data_people["statut_marital"] != 1)]
+
+    cols = ["idfoy", "quifoy", "statut_marital", "age"]
+    print("married but alone in their foyer:", len(married_alone))
+    print(married_alone[cols])
+    print("not married but in a foyer with a married person:", len(partner_not_married))
+    print(partner_not_married[cols])
 
 
     list_ETI = [0., 0.25, 1., 1.25]
