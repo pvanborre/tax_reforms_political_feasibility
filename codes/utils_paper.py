@@ -132,7 +132,7 @@ def increased_progressivity(df, beginning_year, end_year, name_quantile="decile"
 
     plt.figure()
     plt.scatter(result_before.index, result_before.values, c = "blue")
-    plt.scatter(result_after.index, result_after.values, c = "red")
+    plt.scatter(result_after.index, result_after.values, c = "black")
     plt.xticks(range(1, value_quantile+1))  
     plt.show()
     if name_quantile == "decile":
@@ -236,9 +236,9 @@ def pareto_bounds(df, beginning_year, end_year):
     max_y = 3
     condition_threshold = (grid_earnings > values_centiles[20]) & (grid_earnings < max_earnings)
     
-    for ETI in list_ETI_upper:
+    for i, ETI in enumerate(list_ETI_upper):
         upper_bound = base_upper_bound * 1/ETI
-        plt.plot(grid_earnings[condition_threshold], upper_bound[condition_threshold])
+        plt.plot(grid_earnings[condition_threshold], upper_bound[condition_threshold], color = f'C{i+1}')
 
     # we add vertical lines to the graph to indicate percentiles
     tab_percentile = [25, 50, 75, 90, 95]
@@ -273,9 +273,9 @@ def pareto_bounds(df, beginning_year, end_year):
 
     condition_threshold_low =  (grid_earnings > values_centiles[8]) & (grid_earnings < values_centiles[35])
     
-    for ETI in list_ETI_lower:
+    for i, ETI in enumerate(list_ETI_lower):
         lower_bound = base_lower_bound * 1/ETI
-        plt.plot(grid_earnings[condition_threshold_low], lower_bound[condition_threshold_low])
+        plt.plot(grid_earnings[condition_threshold_low], lower_bound[condition_threshold_low], color = f'C{i+1}')
 
     max_y_lower = 0.25
     min_y_lower = -1
@@ -316,7 +316,7 @@ def main_function(beginning_year = None, end_year = None):
     tax_liability_difference(work_df, beginning_year, end_year, name_quantile="vingtile", value_quantile = 20)
 
     # Then look at whether people were beneficiaries or losers of a reform, per deciles (and then vingtiles for robustness)
-    list_ETI = [0., 0.25, 1., 1.25]
+    list_ETI = [0., 0.25, 0.5, 1., 1.25]
     beneficiary_reform(work_df, list_ETI, beginning_year, end_year)
     beneficiary_reform(work_df, list_ETI, beginning_year, end_year, name_quantile="vingtile", value_quantile = 20)
 

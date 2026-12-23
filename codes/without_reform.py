@@ -266,7 +266,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people['earnings_rank'] = data_people['total_earning'].rank().astype(int)
 
 
-    list_ETI = [0., 0.25, 1., 1.25]
+    list_ETI = [0., 0.25, 0.5, 1., 1.25]
     # formulas of the paper appendix C 
     # y1 = [1 - (tau_1 - tau_0)/(1 - tau_0) ETI]y0
     # R = t1 y1 - t0 y0
