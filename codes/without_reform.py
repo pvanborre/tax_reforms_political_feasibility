@@ -351,15 +351,14 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people["average_tax_rate_before_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_before"])
     data_people["average_tax_rate_after_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_after"])
     
-    print("average tax rate before reform", data_people["average_tax_rate_before_reform"])
-    print("average tax rate after reform", data_people["average_tax_rate_after_reform"])
-    
-    
+    print("average tax rate before reform description", data_people["average_tax_rate_before_reform"].describe())
+    print("average tax rate after reform description", data_people["average_tax_rate_after_reform"].describe())   
 
-    print("Data people print")
+
+    print("Data people head print")
+    print("It is the way to check the average tax rate and do computations manually")
     cols = ["idfoy", "average_tax_rate_before_reform", "total_taxes_before_reform", "total_earning", "statut_marital", "quifoy", "age", "marginal_tax_rate_before_reform"]
-    #mask = (data_people["idfoy"] <= 15) & (data_people["total_taxes_before_reform"] > 0)
-    mask = (data_people["idfoy"] == 10) 
+    mask = (data_people["idfoy"] <= 15) & (data_people["total_taxes_before_reform"] > 0)
     print(data_people.loc[mask, cols])
     # what we see here is that a foyer with 2 people that are not married have the same tax by construction but not same earnings and computed average tax rate
     # in conclusion here is the formula. 
@@ -372,7 +371,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
 
 
 
-
+    # Checking the data unconsistencies on marital status (normally is handled by the function at the beginning but double checking)
     married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
     weird_foyers = married_per_foyer[married_per_foyer == 1].index   # foyers with exactly one married member
 
