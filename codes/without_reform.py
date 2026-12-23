@@ -270,11 +270,14 @@ def simulate_without_reform(erfs_year = None, end_year = None):
 
     # tax is a foyer-level liability: only the declarant(s) carry it, dependents carry 0. 
     # because on the merge above each person in the foyer has T (where T is the foyer total tax) or T/2 if the status of this person is married (so normally these people_a_charge carry T, except maybe very few exceptions)
-    est_a_charge = data_people["quifoy"] == "personne_a_charge"
-    print("personnes a charge per foyer:", data_people[data_people["quifoy"] == "personne_a_charge"].groupby("idfoy").size())
-    print("total personnes_a_charge:", (data_people["quifoy"] == "personne_a_charge").sum())
-    print("personnes_a_charge with statut_marital == 1 (should be very low):", len(data_people[(data_people["quifoy"] == "personne_a_charge") & (data_people["statut_marital"] == 1)]))
-    data_people.loc[est_a_charge, ["total_taxes_before_reform", "total_taxes_after_reform", "tax_difference"]] = 0
+    # TODO think about it I'm not sure this is a good idea to add only these lines below, I think we should do something more general to assert that sum tax across foyer of data people = T (now is nT for foyer without married couples, is nT/2 for foyer with a married couple, minus what we just removed below)
+    # and should be done outside this branch on the average tax rate actually
+    # TODO outside this branch (I have a code ready for this, and in this branch I'll comment all this code not to mix topics) the general rule is: attribute T to the declarant principal (T/2 each to declarant + conjoint when maries_ou_pacses), and 0 to personne_a_charge:
+    # est_a_charge = data_people["quifoy"] == "personne_a_charge"
+    # print("personnes a charge per foyer:", data_people[data_people["quifoy"] == "personne_a_charge"].groupby("idfoy").size())
+    # print("total personnes_a_charge:", (data_people["quifoy"] == "personne_a_charge").sum())
+    # print("personnes_a_charge with statut_marital == 1 (should be very low):", len(data_people[(data_people["quifoy"] == "personne_a_charge") & (data_people["statut_marital"] == 1)]))
+    # data_people.loc[est_a_charge, ["total_taxes_before_reform", "total_taxes_after_reform", "tax_difference"]] = 0
 
     # in our data we do not have capital revenue (rvcm in OpenFisca) 
     # so we just rank people according to their normal income 
