@@ -119,6 +119,43 @@ def deal_with_married_couples(data_people, earnings_variables):
 
     return final_df
 
+def handle_marital_status_data_inconsistency(data_people):
+    """
+    Fix marital-status inconsistencies. Must be called BEFORE initialize_simulation,
+    while quifoy is still numeric (0 = declarant_principal, 1 = conjoint, 2 = personne_a_charge).
+
+    Rules:
+    1) declarant and conjoint must agree on being married (statut 1):
+       if one is 1 and the other is not, set the other to 1.
+    2) any foyer left with exactly one married member (single person, or married
+       declarant with only children) -> that member is set to 2 (single for tax),
+       e.g. first year of marriage filed separately.
+    """
+    data_people = data_people.copy()
+    data_people["statut_marital_original"] = data_people["statut_marital"]
+
+    data_people["decl_statut"] = data_people["statut_marital"].where(data_people["quifoy"] == 0)
+    data_people["decl_statut"] = data_people.groupby("idfoy")["decl_statut"].transform("first")
+    data_people["conj_statut"] = data_people["statut_marital"].where(data_people["quifoy"] == 1)
+    data_people["conj_statut"] = data_people.groupby("idfoy")["conj_statut"].transform("first")
+
+    m_conj = (data_people["quifoy"] == 1) & (data_people["decl_statut"] == 1) & (data_people["statut_marital"] != 1)
+    m_decl = (data_people["quifoy"] == 0) & (data_people["conj_statut"] == 1) & (data_people["statut_marital"] != 1)
+    print("rule 1 - conjoint set to 1:", m_conj.sum(), "| declarant set to 1:", m_decl.sum())
+    data_people.loc[m_conj | m_decl, "statut_marital"] = 1
+    data_people = data_people.drop(columns=["decl_statut", "conj_statut"])
+
+    married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
+    alone_foyers = married_per_foyer[married_per_foyer == 1].index
+    mask_alone = data_people["idfoy"].isin(alone_foyers) & (data_people["statut_marital"] == 1)
+    print("rule 2 - married-alone set to 2:", mask_alone.sum())
+    data_people.loc[mask_alone, "statut_marital"] = 2
+
+    married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
+    print("foyers with exactly one married member (must be 0):", (married_per_foyer == 1).sum())
+
+    return data_people
+
 
 
 
@@ -141,72 +178,8 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people_brut = pandas.read_hdf(filename, key = "individu_{}".format(erfs_year))
     data_households_brut =  pandas.read_hdf(filename, key = "menage_{}".format(erfs_year))
     data_people = data_people_brut.merge(data_households_brut, right_index = True, left_on = "idmen", suffixes = ("", "_x"))
-
-    # we have some data inconsistency of people that are married but no one in their foyer is married, or no one else is in their foyer (while married couple have to fill together, except if it's the 1st year they can still fill separately)
-    # so 2 things : 
-    # 1) for foyers with one person only, who is married, move its status from 1 to 2. (I suppose it's the first year and this person just married, so it's married in the civil life but not for tax filling)
-    # 2) for foyers with declarant principal married but conjoint not married move the marital status of the conjoint to 1
-
-    # married but alone in their foyer -> tax them as single
-    # data_people["statut_marital_original"] = data_people["statut_marital"]
-    # married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
-    # alone_foyers = married_per_foyer[married_per_foyer == 1].index
-    # mask_alone = data_people["idfoy"].isin(alone_foyers) & (data_people["statut_marital"] == 1)
-    # print("married-alone individuals re-taxed as single:", mask_alone.sum())
-    # data_people.loc[mask_alone, "statut_marital"] = 2
-
-    # 1) single-person foyer whose only member is married -> treat as single
-    foyer_size = data_people.groupby("idfoy")["idfoy"].transform("size")
-    mask_single_married = (foyer_size == 1) & (data_people["statut_marital"] == 1)
-    print("single married persons set to 2:", mask_single_married.sum())
-    data_people.loc[mask_single_married, "statut_marital"] = 2
-
-    foyer_size2 = data_people.groupby("idfoy")["idfoy"].transform("size")
-    bad = data_people[(foyer_size2 == 1) & (data_people["statut_marital"] == 1)]
-    print("single-person foyers still married (must be 0):", bad["idfoy"].nunique())
-    if len(bad):
-        print(bad[["idfoy", "noindiv", "statut_marital", "statut_marital_original", "age"]])
-
-    # 2) declarant principal married but conjoint not married -> conjoint becomes married
-    # is_declarant = data_people["quifoy"] == "declarant_principal"
-    # is_conjoint = data_people["quifoy"] == "conjoint"
-    # decl_statut = data_people.loc[is_declarant].set_index("idfoy")["statut_marital"]
-    # conj_statut = data_people.loc[is_conjoint].set_index("idfoy")["statut_marital"]
-    # foyers_to_fix = decl_statut[decl_statut == 1].index.intersection(conj_statut[conj_statut != 1].index)
-    # mask_fix_conjoint = is_conjoint & data_people["idfoy"].isin(foyers_to_fix)
-    # print("conjoints set to 1 (declarant married):", mask_fix_conjoint.sum())
-    # data_people.loc[mask_fix_conjoint, "statut_marital"] = 1
-
-    # decl = data_people.loc[data_people["quifoy"] == "declarant_principal", ["idfoy", "statut_marital"]]
-    # decl = decl.rename(columns={"statut_marital": "decl_statut"}).drop_duplicates(subset="idfoy")
-    # data_people = data_people.merge(decl, on="idfoy", how="left")
-    # mask_fix_conjoint = (
-    #     (data_people["quifoy"] == "conjoint")
-    #     & (data_people["decl_statut"] == 1)
-    #     & (data_people["statut_marital"] != 1)
-    # )
-    # print("rule 2 - conjoints set to 1:", mask_fix_conjoint.sum())
-    # data_people.loc[mask_fix_conjoint, "statut_marital"] = 1
-    # data_people = data_people.drop(columns=["decl_statut"])
-
-    # 2) declarant principal married (1) and conjoint single (2) -> conjoint becomes 1
-    # data_people["decl_statut"] = data_people["statut_marital"].where(data_people["quifoy"] == "declarant_principal")
-    # data_people["decl_statut"] = data_people.groupby("idfoy")["decl_statut"].transform("first")
-    # mask = (data_people["quifoy"] == "conjoint") & (data_people["decl_statut"] == 1) & (data_people["statut_marital"] == 2)
-    # print("rule 2 - conjoints 2 -> 1:", mask.sum())
-    # data_people.loc[mask, "statut_marital"] = 1
-    # data_people = data_people.drop(columns=["decl_statut"])
-
-    data_people["decl_statut"] = data_people["statut_marital"].where(data_people["quifoy"] == 0)
-    data_people["decl_statut"] = data_people.groupby("idfoy")["decl_statut"].transform("first")
-    mask = (data_people["quifoy"] == 1) & (data_people["decl_statut"] == 1) & (data_people["statut_marital"] == 2)
-    print("rule 2 - conjoints 2 -> 1:", mask.sum())
-    data_people.loc[mask, "statut_marital"] = 1
-    remaining = data_people[(data_people["quifoy"] == 1) & (data_people["decl_statut"] == 1) & (data_people["statut_marital"] == 2)]
-    print("remaining (decl=1, conj=2) foyers:", remaining["idfoy"].nunique())
-    data_people = data_people.drop(columns=["decl_statut"])
-
-
+    
+    data_people = handle_marital_status_data_inconsistency(data_people)
 
     # remark : the idea in OpenFisca France-data is to say that individuals have the weight of their households (what is done in the left join above)
     # (but we work here at the indiviudal level so no need to construct a foyer fiscal weight)
