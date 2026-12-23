@@ -142,6 +142,72 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_households_brut =  pandas.read_hdf(filename, key = "menage_{}".format(erfs_year))
     data_people = data_people_brut.merge(data_households_brut, right_index = True, left_on = "idmen", suffixes = ("", "_x"))
 
+    # we have some data inconsistency of people that are married but no one in their foyer is married, or no one else is in their foyer (while married couple have to fill together, except if it's the 1st year they can still fill separately)
+    # so 2 things : 
+    # 1) for foyers with one person only, who is married, move its status from 1 to 2. (I suppose it's the first year and this person just married, so it's married in the civil life but not for tax filling)
+    # 2) for foyers with declarant principal married but conjoint not married move the marital status of the conjoint to 1
+
+    # married but alone in their foyer -> tax them as single
+    # data_people["statut_marital_original"] = data_people["statut_marital"]
+    # married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
+    # alone_foyers = married_per_foyer[married_per_foyer == 1].index
+    # mask_alone = data_people["idfoy"].isin(alone_foyers) & (data_people["statut_marital"] == 1)
+    # print("married-alone individuals re-taxed as single:", mask_alone.sum())
+    # data_people.loc[mask_alone, "statut_marital"] = 2
+
+    # 1) single-person foyer whose only member is married -> treat as single
+    foyer_size = data_people.groupby("idfoy")["idfoy"].transform("size")
+    mask_single_married = (foyer_size == 1) & (data_people["statut_marital"] == 1)
+    print("single married persons set to 2:", mask_single_married.sum())
+    data_people.loc[mask_single_married, "statut_marital"] = 2
+
+    foyer_size2 = data_people.groupby("idfoy")["idfoy"].transform("size")
+    bad = data_people[(foyer_size2 == 1) & (data_people["statut_marital"] == 1)]
+    print("single-person foyers still married (must be 0):", bad["idfoy"].nunique())
+    if len(bad):
+        print(bad[["idfoy", "noindiv", "statut_marital", "statut_marital_original", "age"]])
+
+    # 2) declarant principal married but conjoint not married -> conjoint becomes married
+    # is_declarant = data_people["quifoy"] == "declarant_principal"
+    # is_conjoint = data_people["quifoy"] == "conjoint"
+    # decl_statut = data_people.loc[is_declarant].set_index("idfoy")["statut_marital"]
+    # conj_statut = data_people.loc[is_conjoint].set_index("idfoy")["statut_marital"]
+    # foyers_to_fix = decl_statut[decl_statut == 1].index.intersection(conj_statut[conj_statut != 1].index)
+    # mask_fix_conjoint = is_conjoint & data_people["idfoy"].isin(foyers_to_fix)
+    # print("conjoints set to 1 (declarant married):", mask_fix_conjoint.sum())
+    # data_people.loc[mask_fix_conjoint, "statut_marital"] = 1
+
+    # decl = data_people.loc[data_people["quifoy"] == "declarant_principal", ["idfoy", "statut_marital"]]
+    # decl = decl.rename(columns={"statut_marital": "decl_statut"}).drop_duplicates(subset="idfoy")
+    # data_people = data_people.merge(decl, on="idfoy", how="left")
+    # mask_fix_conjoint = (
+    #     (data_people["quifoy"] == "conjoint")
+    #     & (data_people["decl_statut"] == 1)
+    #     & (data_people["statut_marital"] != 1)
+    # )
+    # print("rule 2 - conjoints set to 1:", mask_fix_conjoint.sum())
+    # data_people.loc[mask_fix_conjoint, "statut_marital"] = 1
+    # data_people = data_people.drop(columns=["decl_statut"])
+
+    # 2) declarant principal married (1) and conjoint single (2) -> conjoint becomes 1
+    # data_people["decl_statut"] = data_people["statut_marital"].where(data_people["quifoy"] == "declarant_principal")
+    # data_people["decl_statut"] = data_people.groupby("idfoy")["decl_statut"].transform("first")
+    # mask = (data_people["quifoy"] == "conjoint") & (data_people["decl_statut"] == 1) & (data_people["statut_marital"] == 2)
+    # print("rule 2 - conjoints 2 -> 1:", mask.sum())
+    # data_people.loc[mask, "statut_marital"] = 1
+    # data_people = data_people.drop(columns=["decl_statut"])
+
+    data_people["decl_statut"] = data_people["statut_marital"].where(data_people["quifoy"] == 0)
+    data_people["decl_statut"] = data_people.groupby("idfoy")["decl_statut"].transform("first")
+    mask = (data_people["quifoy"] == 1) & (data_people["decl_statut"] == 1) & (data_people["statut_marital"] == 2)
+    print("rule 2 - conjoints 2 -> 1:", mask.sum())
+    data_people.loc[mask, "statut_marital"] = 1
+    remaining = data_people[(data_people["quifoy"] == 1) & (data_people["decl_statut"] == 1) & (data_people["statut_marital"] == 2)]
+    print("remaining (decl=1, conj=2) foyers:", remaining["idfoy"].nunique())
+    data_people = data_people.drop(columns=["decl_statut"])
+
+
+
     # remark : the idea in OpenFisca France-data is to say that individuals have the weight of their households (what is done in the left join above)
     # (but we work here at the indiviudal level so no need to construct a foyer fiscal weight)
 
@@ -197,7 +263,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
         if ma_variable not in ["idfam", "idfoy", "idmen", "noindiv", "quifam", "quifoy", "quimen", "wprm", "prest_precarite_hand",
                             "taux_csg_remplacement", "idmen_original", "idfoy_original", "idfam_original",
                             "idmen_original_x", "idfoy_original_x", "idfam_original_x", "weight_foyerfiscal", "prest_precarite_hand",
-                            "idmen_x", "idfoy_x", "idfam_x"]: #variables that cannot enter in a simulation (id, roles, weights...)
+                            "idmen_x", "idfoy_x", "idfam_x", "statut_marital_original"]: #variables that cannot enter in a simulation (id, roles, weights...)
             
             if ma_variable not in ["loyer", "zone_apl", "statut_occupation_logement", "taxe_habitation", "logement_conventionne"]: # all variables at the individual level
                 simulation.set_input(ma_variable, beginning_reform, numpy.array(data_people[ma_variable]))
@@ -378,9 +444,10 @@ def simulate_without_reform(erfs_year = None, end_year = None):
 
     print("Data people print")
     cols = ["idfoy", "average_tax_rate_before_reform", "total_taxes_before_reform", "total_earning", "statut_marital", "quifoy", "age", "marginal_tax_rate_before_reform"]
-    mask = (data_people["idfoy"] <= 15) & (data_people["total_taxes_before_reform"] > 0)
+    #mask = (data_people["idfoy"] <= 15) & (data_people["total_taxes_before_reform"] > 0)
+    mask = (data_people["idfoy"] == 10) 
     print(data_people.loc[mask, cols])
-    #what we see here is that a foyer with 2 people that are not married have the same tax by construction but not same earnings and computed average tax rate
+    # what we see here is that a foyer with 2 people that are not married have the same tax by construction but not same earnings and computed average tax rate
     # in conclusion here is the formula. 
     # for married couples (marital_status=1), average tax rate = total_taxes 1 person/total_earnings 1 person = (equal split)  sum total_taxes 2 people (full total tax of the foyer) / sum total_earnings 2 people (full total earning of the foyer)
     # for foyers that fill together but are single (marital_status=2), average tax rate = total_taxes 1 person (full total tax of the foyer in the dataframe data_people) /sum total_earnings all people (full total earning of the foyer)
@@ -390,7 +457,27 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     
     
     
-    # TODO handle case idfoy=10 in 2019 not same marital status across people
+    # TODO handle case idfoy=10 in 2019 not same marital status across people. 
+    # but my computations are still correct in this case (model only looks at the declarant principal)
+
+    # married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
+    # print("foyers with exactly one married member (should be 0):", (married_per_foyer == 1).sum())
+    # print(data_people.loc[data_people["idfoy"].isin(married_per_foyer[married_per_foyer == 1].index),
+    #                     ["idfoy", "quifoy", "statut_marital", "age"]])
+
+    # finally i made the change before entering the simulation because being married has an influence on how the tax is computed by Openfisca
+
+    married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
+    weird_foyers = married_per_foyer[married_per_foyer == 1].index   # foyers with exactly one married member
+
+    married_alone = data_people[data_people["idfoy"].isin(weird_foyers) & (data_people["statut_marital"] == 1)]
+    partner_not_married = data_people[data_people["idfoy"].isin(weird_foyers) & (data_people["statut_marital"] != 1)]
+
+    cols = ["idfoy", "quifoy", "statut_marital", "age"]
+    print("married but alone in their foyer:", len(married_alone))
+    print(married_alone[cols])
+    print("not married but in a foyer with a married person:", len(partner_not_married))
+    print(partner_not_married[cols])
 
     # print("avg tax rates before reform", avg_by_household)
     # print("avg tax rates before reform (simulation computed for comparison)", average_tax_rate_before_reform_simulation)
