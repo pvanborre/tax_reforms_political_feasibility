@@ -9,6 +9,7 @@ from openfisca_core import periods
 from openfisca_france import FranceTaxBenefitSystem
 
 pandas.options.display.max_columns = None
+pandas.options.display.max_rows = 30  
 
 
 # First, we update the value of some parameters (which were null, and some formulas required their values, so we set them to 0).
@@ -178,7 +179,8 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_people_brut = pandas.read_hdf(filename, key = "individu_{}".format(erfs_year))
     data_households_brut =  pandas.read_hdf(filename, key = "menage_{}".format(erfs_year))
     data_people = data_people_brut.merge(data_households_brut, right_index = True, left_on = "idmen", suffixes = ("", "_x"))
-    
+
+    # it's important to make the change before entering the simulation because being married has an influence on how the tax is computed by Openfisca
     data_people = handle_marital_status_data_inconsistency(data_people)
 
     # remark : the idea in OpenFisca France-data is to say that individuals have the weight of their households (what is done in the left join above)
@@ -260,15 +262,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     total_taxes_after_reform = simulation.calculate('impot_revenu_restant_a_payer', end_reform)
     marginal_tax_rate_before_reform = simulation.calculate('ir_taux_marginal', beginning_reform)
     marginal_tax_rate_after_reform = simulation.calculate('ir_taux_marginal', end_reform)
-    rni_before = simulation.calculate('rni', beginning_reform)
-    rni_after = simulation.calculate('rni', end_reform)
-    rbg_before = simulation.calculate('rbg', beginning_reform)
-    rbg_after = simulation.calculate('rbg', end_reform)
 
-    average_tax_rate_before_reform_simulation = simulation.calculate('taux_moyen_imposition', beginning_reform)
-    average_tax_rate_after_reform_simulation = simulation.calculate('taux_moyen_imposition', end_reform)
-    # we don't use this average rate anymore since it divides the tax by the "net" income and then we multiply by the brut when doing t*y so inconsistency
-    
     print("taxes before reform (foyer fiscal level)", total_taxes_before_reform)
     print("taxes after reform (foyer fiscal level)", total_taxes_after_reform)
     print("MTR before reform (foyer fiscal level)", marginal_tax_rate_before_reform)
@@ -294,9 +288,7 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     data_foyerfiscaux['tax_difference'] = tax_difference
     data_foyerfiscaux['total_taxes_before_reform'] = -total_taxes_before_reform
     data_foyerfiscaux['total_taxes_after_reform'] = -total_taxes_after_reform
-    #data_foyerfiscaux['average_tax_rate_before_reform'] = average_tax_rate_before_reform
     data_foyerfiscaux['marginal_tax_rate_before_reform'] = marginal_tax_rate_before_reform
-    #data_foyerfiscaux['average_tax_rate_after_reform'] = average_tax_rate_after_reform
     data_foyerfiscaux['marginal_tax_rate_after_reform'] = marginal_tax_rate_after_reform
 
     # question : also compute from the simulation rni (revenu net imposable) since average_tax_rate = tax_liability/rni ? (answer : i don't think so since rni defined at the foyer fiscal level see https://github.com/openfisca/openfisca-france/blob/master/openfisca_france/model/prelevements_obligatoires/impot_revenu/ir.py line 1273)
@@ -358,62 +350,11 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     
     data_people["average_tax_rate_before_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_before"])
     data_people["average_tax_rate_after_reform"] = data_people["idfoy"].map(foyers.set_index("idfoy")["rate_after"])
-
-
-    # remark : here I build this average at the individual level, while it should rather be at the foyer fiscal level.
-    # but for single does not change anything. for married couples since both tax and earnings are split equally the ratio is actually the same. so it's equivalent and has no impact
-    # data_people['average_tax_rate_before_reform_old'] = data_people['total_taxes_before_reform']/data_people['total_earning']
-    # data_people['average_tax_rate_after_reform_old'] = data_people['total_taxes_after_reform']/data_people['total_earning_inflated']
-
-    # actually it's better to compute average tax rate at the foyer level to account for foyer that have the same tax by construction but that have different earnings (not married) for each foyer member (ex : idfoy=3 for -y 2019)
-    # but issue in this code since you sum taxes needed for married couples that were split but for unmarried adds more complexity 
-    # so we move these lines before the married tax split
-    # foyer_tax_before = data_people.groupby("idfoy")["total_taxes_before_reform"].transform("sum")
-    # foyer_earnings = data_people.groupby("idfoy")["total_earning"].transform("sum")
-    # foyer_tax_after = data_people.groupby("idfoy")["total_taxes_after_reform"].transform("sum")
-    # foyer_earnings_inflated = data_people.groupby("idfoy")["total_earning_inflated"].transform("sum")
-
-    # data_people["average_tax_rate_before_reform"] = foyer_tax_before / foyer_earnings
-    # data_people["average_tax_rate_after_reform"] = foyer_tax_after / foyer_earnings_inflated
-
-    avg_before_by_foyer = (
-        data_people.groupby("idfoy")["average_tax_rate_before_reform"]
-        .mean()
-        .reindex(numpy.arange(len(average_tax_rate_before_reform_simulation)))   # align positionally with the simulation output
-    )
-    avg_after_by_foyer = (
-        data_people.groupby("idfoy")["average_tax_rate_after_reform"]
-        .mean()
-        .reindex(numpy.arange(len(average_tax_rate_after_reform_simulation)))
-    )
-
-    pandas.options.display.max_rows = 30  
-
-    comparison_before = pandas.DataFrame({
-        "idfoy": numpy.arange(len(average_tax_rate_before_reform_simulation)),
-        "computed": avg_before_by_foyer.values,
-        "simulation": average_tax_rate_before_reform_simulation,
-        "rni" : rni_before,
-        "rbg" : rbg_before,
-        "y" : data_people.groupby("idfoy")["total_earning"].sum().reindex(numpy.arange(len(average_tax_rate_before_reform_simulation))),
-        "irpp" : -total_taxes_before_reform,
-        #"traitements_salaires_pensions_rentes" : simulation.calculate('traitements_salaires_pensions_rentes', beginning_reform),
-        #"salaires_computed" : data_people[['salaire_de_base','primes_fonction_publique','traitement_indiciaire_brut']].sum().reindex(numpy.arange(len(average_tax_rate_before_reform_simulation))).values
-    })
-
-    comparison_after = pandas.DataFrame({
-        "idfoy": numpy.arange(len(average_tax_rate_after_reform_simulation)),
-        "computed": avg_after_by_foyer.values,
-        "simulation": average_tax_rate_after_reform_simulation,
-        "rni" : rni_after,
-        "rbg" : rbg_after,
-        "y" : data_people.groupby("idfoy")["total_earning_inflated"].sum().reindex(numpy.arange(len(average_tax_rate_after_reform_simulation))),            
-    })
-
-    print("avg tax rates before reform (computed vs simulation, per foyer fiscal)")
-    print(comparison_before)
-    print("avg tax rates after reform (computed vs simulation, per foyer fiscal)")
-    print(comparison_after)
+    
+    print("average tax rate before reform", data_people["average_tax_rate_before_reform"])
+    print("average tax rate after reform", data_people["average_tax_rate_after_reform"])
+    
+    
 
     print("Data people print")
     cols = ["idfoy", "average_tax_rate_before_reform", "total_taxes_before_reform", "total_earning", "statut_marital", "quifoy", "age", "marginal_tax_rate_before_reform"]
@@ -426,19 +367,11 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     # for foyers that fill together but are single (marital_status=2), average tax rate = total_taxes 1 person (full total tax of the foyer in the dataframe data_people) /sum total_earnings all people (full total earning of the foyer)
     # for singles only one line in the foyer so we perform the ratio
     # what about foyers with more than 2 people ? rate is correct since you take the tax from the simulation at the foyer level and you divide by the sum of all earnings. 
-    # however pay attention to total_taxes_before_reform column itself (adult children of married foyers show T/2). I corrected this above with the line est_a_charge
+    # however pay attention to total_taxes_before_reform column itself (adult children of married foyers show T/2). I will correct this above with the line est_a_charge (not in the branch of the average tax rate)
     
-    
-    
-    # TODO handle case idfoy=10 in 2019 not same marital status across people. 
-    # but my computations are still correct in this case (model only looks at the declarant principal)
 
-    # married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
-    # print("foyers with exactly one married member (should be 0):", (married_per_foyer == 1).sum())
-    # print(data_people.loc[data_people["idfoy"].isin(married_per_foyer[married_per_foyer == 1].index),
-    #                     ["idfoy", "quifoy", "statut_marital", "age"]])
 
-    # finally i made the change before entering the simulation because being married has an influence on how the tax is computed by Openfisca
+
 
     married_per_foyer = data_people[data_people["statut_marital"] == 1].groupby("idfoy").size()
     weird_foyers = married_per_foyer[married_per_foyer == 1].index   # foyers with exactly one married member
@@ -452,10 +385,6 @@ def simulate_without_reform(erfs_year = None, end_year = None):
     print("not married but in a foyer with a married person:", len(partner_not_married))
     print(partner_not_married[cols])
 
-    # print("avg tax rates before reform", avg_by_household)
-    # print("avg tax rates before reform (simulation computed for comparison)", average_tax_rate_before_reform_simulation)
-    # print("avg tax rates after reform", data_people['average_tax_rate_after_reform'])
-    # print("avg tax rates after reform (simulation computed for comparison)", average_tax_rate_after_reform_simulation)
 
     list_ETI = [0., 0.25, 1., 1.25]
     # formulas of the paper appendix C 
